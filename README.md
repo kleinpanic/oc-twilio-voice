@@ -1,21 +1,32 @@
 # oc-twilio-voice
 
+[![CI](https://github.com/kleinpanic/oc-twilio-voice/actions/workflows/ci.yml/badge.svg)](https://github.com/kleinpanic/oc-twilio-voice/actions/workflows/ci.yml)
+
 Custom Twilio voice server for OpenClaw.
 
 ## Architecture
 
 Failover chain for incoming and outgoing calls:
-1. **OpenAI Realtime API (GPT-4o)**: Primary path for low-latency, conversational voice bridge.
-2. **STT → OpenClaw → TTS**: Fallback path if OpenAI Realtime is unavailable or fails.
-   - **STT**: Local Spark (Whisper) with OpenAI Whisper API failover.
-   - **LLM**: Local Spark OpenAI-compatible chat-completions (`SPARK_LLM_URL`, default `http://dgx-spark.local:18091/v1/chat/completions`; model via `VOICE_FALLBACK_MODEL`). Authed with `SPARK_API_KEY`. OpenRouter is intentionally not used.
-   - **TTS**: Local Spark (Kokoro) with ElevenLabs TTS failover.
+
+1. **OpenAI Realtime API (GPT-4o)**: Primary path for low-latency, conversational voice bridge. Audio is bridged in Twilio-native G.711 µ-law with no transcoding (`src/realtime.ts`).
+2. **STT → LLM → TTS**: Fallback path if OpenAI Realtime is unavailable or fails mid-call.
+   - **STT** (`src/stt.ts`): local Spark (`SPARK_STT_URL`) → OpenAI Whisper API (`OPENAI_API_KEY`) → ElevenLabs Scribe (`ELEVENLABS_API_KEY`).
+   - **LLM** (`src/gateway.ts`): local Spark OpenAI-compatible chat-completions (`SPARK_LLM_URL`, default `http://dgx-spark.local:18091/v1/chat/completions`; model via `VOICE_FALLBACK_MODEL`). Authed with `SPARK_API_KEY`. OpenRouter is intentionally not used.
+   - **TTS** (`src/tts.ts`): local Spark Kokoro (`SPARK_TTS_URL`) → ElevenLabs TTS (`ELEVENLABS_API_KEY`).
+
+## Requirements
+
+- **Node.js >= 24.16.0** (enforced in `package.json`; the bundled `openclaw` dependency requires it).
+- **ffmpeg** on `PATH` (used for µ-law/WAV transcoding on the fallback path). Override the binary with `FFMPEG_PATH` if needed.
+- A **Twilio** account with a voice-capable number.
+- A running **OpenClaw** gateway for the companion plugin.
 
 ## Installation
 
 ```bash
 npm install
 npm run build
+# Optional: build/validate the OpenClaw companion plugin (needs the openclaw CLI)
 npm run plugin:build
 npm run plugin:validate
 ```
@@ -30,13 +41,15 @@ npm run plugin:validate
 
 Copy `.env.example` to `.env` and fill in the values:
 
-- `OPENAI_API_KEY`: Required for OpenAI Realtime API.
-- `OPENCLAW_HOOKS_TOKEN`: Required for OpenClaw gateway access.
+- `OPENAI_API_KEY`: Required for the OpenAI Realtime primary path (also used as the Whisper STT fallback).
+- `OPENCLAW_HOOKS_TOKEN`: OpenClaw gateway access token; also the fallback bearer token for `POST /call`.
 - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`: Required for outbound calls. `TWILIO_AUTH_TOKEN` is also used to verify the `X-Twilio-Signature` on `/voice/webhook`; unsigned or forged webhook requests get a 403.
 - `TWILIO_SKIP_SIGNATURE_VERIFICATION`: Set to `true` only for local testing to bypass webhook signature checks.
-- `CALL_API_TOKEN`: Bearer token required by `POST /call` (falls back to `OPENCLAW_HOOKS_TOKEN`). If neither is set, `/call` is disabled.
-- `ALLOWED_CALLERS`: Comma-separated list of authorized phone numbers.
-- `PUBLIC_URL_HOST`: The public hostname of your server (e.g., `yourserver.com`).
+- `CALL_API_TOKEN`: Bearer token required by `POST /call` (falls back to `OPENCLAW_HOOKS_TOKEN`). If neither is set, `/call` is disabled (503).
+- `ALLOWED_CALLERS`: Comma-separated list of authorized E.164 phone numbers. Only calls to/from an allowlisted number are accepted, and outbound calls can only target an allowlisted number.
+- `SPARK_API_KEY`, `SPARK_STT_URL`, `SPARK_LLM_URL`, `SPARK_TTS_URL`, `SPARK_TTS_VOICE`, `VOICE_FALLBACK_MODEL`: Local Spark STT/LLM/TTS fallback configuration.
+- `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID`: ElevenLabs STT/TTS fallback.
+- `PUBLIC_URL_HOST`: The public hostname of your server (e.g., `yourserver.com`), used to build webhook/stream URLs and to verify Twilio signatures.
 - `PORT`: Default 3334.
 
 ## Systemd Service Setup
@@ -68,7 +81,7 @@ systemctl --user enable oc-twilio-voice.service
 
 ## Outbound Calls
 
-To initiate an outbound call:
+To initiate an outbound call (the `to` number must be in `ALLOWED_CALLERS`):
 
 ```bash
 curl -X POST http://localhost:3334/call \
@@ -92,3 +105,17 @@ Tools:
 
 - `oc_twilio_voice_status`: checks the local service `/status` endpoint.
 - `oc_twilio_voice_call`: optional side-effect tool for POST `/call`.
+
+## Development
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm test            # hermetic offline tests (webhook, gateway, security)
+npm run build       # tsc → dist/
+```
+
+CI (`.github/workflows/ci.yml`) runs these on Node 24 plus `npm audit --omit=dev` and a JSON check of `openclaw.plugin.json`. The tests mock Twilio/Spark/OpenAI/ElevenLabs and never place a real call or hit a live service.
+
+## License
+
+GPL-3.0-only. See [LICENSE](LICENSE).

@@ -15,9 +15,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
+          # openclaw (a devDependency) requires Node >=24.16.0, so CI runs on 24.
           node-version: "24"
           cache: npm
       - run: npm ci
+      - name: Validate openclaw.plugin.json is valid JSON
+        run: node -e "JSON.parse(require('fs').readFileSync('openclaw.plugin.json','utf8')); console.log('openclaw.plugin.json: valid JSON')"
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

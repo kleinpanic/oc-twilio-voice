@@ -1,6 +1,6 @@
 import { spawn } from 'child_process';
 
-const FFMPEG_PATH = '/bin/ffmpeg';
+const FFMPEG_PATH = process.env.FFMPEG_PATH ?? 'ffmpeg';
 
 // ── Pure-JS mulaw codec (no ffmpeg, no spawning per chunk) ────────────────────
 // Used by the OpenAI Realtime path to avoid 50x/sec ffmpeg process spawns.
