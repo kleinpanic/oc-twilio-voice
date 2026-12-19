@@ -20,7 +20,8 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Validate openclaw.plugin.json is valid JSON
-        run: node -e "JSON.parse(require('fs').readFileSync('openclaw.plugin.json','utf8')); console.log('openclaw.plugin.json: valid JSON')"
+        run: |
+          node -e "JSON.parse(require('fs').readFileSync('openclaw.plugin.json','utf8')); console.log('openclaw.plugin.json is valid JSON')"
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
